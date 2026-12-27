@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=MSI Fan Control
+Comment=Custom fan curve editor for MSI GF75 Thin
+Exec=/usr/local/bin/msifan-gui
+Icon=sensors-fan-symbolic
+Terminal=false
+Categories=System;Settings;HardwareSettings;
+Keywords=fan;curve;msi;cooling;temperature;

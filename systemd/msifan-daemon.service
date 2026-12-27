@@ -1,0 +1,15 @@
+[Unit]
+Description=MSI GF75 Thin Custom Fan Control Daemon
+After=systemd-modules-load.service
+ConditionPathExists=/sys/class/dmi/id/board_name
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/modprobe ec_sys write_support=1
+ExecStart=/usr/local/bin/msifan-daemon
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
