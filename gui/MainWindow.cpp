@@ -6,6 +6,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QFrame>
@@ -111,6 +112,8 @@ MainWindow::MainWindow(const QString& socket_path, bool force_widget, QWidget* p
     auto* perf_btn  = new QPushButton("Performance");
     widget_btn_     = new QPushButton("Desktop Widget");
     widget_btn_->setCheckable(true);
+    pid_check_      = new QCheckBox("PID Smooth");
+    pid_check_->setChecked(true);
     apply_btn_      = new QPushButton("Apply && Save");
     apply_btn_->setDefault(true);
 
@@ -119,6 +122,7 @@ MainWindow::MainWindow(const QString& socket_path, bool force_widget, QWidget* p
     actions->addWidget(bal_btn);
     actions->addWidget(perf_btn);
     actions->addStretch(1);
+    actions->addWidget(pid_check_);
     actions->addWidget(widget_btn_);
     actions->addWidget(apply_btn_);
     root->addLayout(actions);
@@ -155,12 +159,20 @@ MainWindow::MainWindow(const QString& socket_path, bool force_widget, QWidget* p
 
     connect(quiet_btn, &QPushButton::clicked, this, [this]() {
         applyPreset(msifan::FanCurve::preset_quiet(), msifan::FanCurve::preset_quiet(), msifan::FanMode::Advanced);
+        applyCurrentConfig();
     });
     connect(bal_btn, &QPushButton::clicked, this, [this]() {
         applyPreset(msifan::FanCurve::preset_balanced(), msifan::FanCurve::preset_balanced(), msifan::FanMode::Advanced);
+        applyCurrentConfig();
     });
     connect(perf_btn, &QPushButton::clicked, this, [this]() {
         applyPreset(msifan::FanCurve::preset_performance(), msifan::FanCurve::preset_performance(), msifan::FanMode::Advanced);
+        applyCurrentConfig();
+    });
+    connect(pid_check_, &QCheckBox::toggled, this, [this](bool checked) {
+        if (updating_ui_) return;
+        config_.pid_smooth = checked;
+        applyCurrentConfig();
     });
     connect(widget_btn_, &QPushButton::toggled, this, &MainWindow::toggleDesktopWidget);
     connect(apply_btn_, &QPushButton::clicked, this, &MainWindow::applyCurrentConfig);
@@ -334,7 +346,6 @@ void MainWindow::pollTelemetry() {
 
     msifan::Telemetry t;
     std::string cfg_block;
-    bool first_load = (cpu_temp_lbl_->text() == "-- °C");
 
     while (std::getline(iss, line)) {
         if (line == "END") break;
@@ -386,11 +397,13 @@ void MainWindow::pollTelemetry() {
                 .arg(t.pch_temp).arg(t.nvme_temp));
     }
 
-    if (first_load && !cfg_block.empty()) {
+    if (!config_loaded_ && !cfg_block.empty()) {
+        config_loaded_ = true;
         msifan::parse_config_text(cfg_block, config_);
         updating_ui_ = true;
         cpu_widget_->setCurve(config_.cpu_curve);
         gpu_widget_->setCurve(config_.gpu_curve);
+        pid_check_->setChecked(config_.pid_smooth);
         int idx = mode_combo_->findData(static_cast<int>(config_.mode));
         if (idx >= 0) mode_combo_->setCurrentIndex(idx);
         bool adv = (config_.mode == msifan::FanMode::Advanced);

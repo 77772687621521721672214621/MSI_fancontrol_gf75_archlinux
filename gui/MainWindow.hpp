@@ -5,6 +5,7 @@
 #include <QSystemTrayIcon>
 
 class QAction;
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QPushButton;
@@ -42,6 +43,7 @@ private:
     msifan::FanConfig config_;
     msifan::Telemetry last_telemetry_;
     bool updating_ui_ = false;
+    bool config_loaded_ = false;
     bool really_quit_ = false;
 
     QLabel* cpu_temp_lbl_   = nullptr;
@@ -59,6 +61,7 @@ private:
     MonitoringWidget* mon_widget_ = nullptr;
     QPushButton* apply_btn_     = nullptr;
     QPushButton* widget_btn_    = nullptr;
+    QCheckBox* pid_check_       = nullptr;
 
     DesktopWidget* desktop_widget_ = nullptr;
     QAction* widget_tray_action_   = nullptr;

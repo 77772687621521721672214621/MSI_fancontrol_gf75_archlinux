@@ -132,6 +132,14 @@ public:
         return true;
     }
 
+    bool write_flat_speed(bool is_cpu, uint8_t pct) {
+        uint8_t base = is_cpu ? msifan::ec_reg::CPU_SPEED_BASE : msifan::ec_reg::GPU_SPEED_BASE;
+        for (uint8_t i = 0; i < 7; ++i) {
+            if (!write_byte(base + i, pct)) return false;
+        }
+        return true;
+    }
+
 private:
     void discover_hwmon() {
         DIR* dir = opendir("/sys/class/hwmon");
@@ -297,6 +305,59 @@ void handle_client(int client_fd, EcController& ec, msifan::FanConfig& cfg,
     }
 }
 
+struct PidChannel {
+    double prev_temp = -1.0;
+    double current_speed = -1.0;
+    int last_written = -1;
+
+    static double eval_curve(const msifan::FanCurve& c, double temp) {
+        if (temp <= 30.0) return c.speeds[0];
+        if (temp < c.temps[0]) {
+            double t0 = 30.0, t1 = c.temps[0];
+            double frac = (t1 > t0) ? (temp - t0) / (t1 - t0) : 0.0;
+            return c.speeds[0] + frac * (c.speeds[1] - c.speeds[0]);
+        }
+        for (int i = 0; i < 5; ++i) {
+            if (temp <= c.temps[i + 1]) {
+                double t0 = c.temps[i], t1 = c.temps[i + 1];
+                double frac = (t1 > t0) ? (temp - t0) / (t1 - t0) : 0.0;
+                return c.speeds[i + 1] + frac * (c.speeds[i + 2] - c.speeds[i + 1]);
+            }
+        }
+        return c.speeds[6];
+    }
+
+    int update(const msifan::FanCurve& c, int temp_c) {
+        double temp = static_cast<double>(temp_c);
+        double base = eval_curve(c, temp);
+
+        // Derivative term: pre-emptively boost on rapid heat rise
+        double d_boost = 0.0;
+        if (prev_temp >= 0.0 && temp > prev_temp) {
+            d_boost = (temp - prev_temp) * 2.5;
+        }
+        prev_temp = temp;
+
+        double target = std::clamp(base + d_boost, 0.0, 100.0);
+        if (current_speed < 0.0) {
+            current_speed = target;
+        } else if (target > current_speed) {
+            // Fast ramp up to catch thermal spikes
+            current_speed = std::min(target, current_speed + 12.0);
+        } else if (target < current_speed) {
+            // Smooth ramp down (hysteresis) to prevent fan pulsing
+            current_speed = std::max(target, current_speed - 3.0);
+        }
+        return std::clamp(static_cast<int>(current_speed + 0.5), 0, 100);
+    }
+
+    void reset() {
+        prev_temp = -1.0;
+        current_speed = -1.0;
+        last_written = -1;
+    }
+};
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -345,32 +406,61 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    PidChannel cpu_pid, gpu_pid;
+
     while (g_running) {
         if (g_reload) {
             g_reload = 0;
             cfg = load_config(config_path);
+            cpu_pid.reset();
+            gpu_pid.reset();
             std::string reload_err;
             if (!ec.apply_config(cfg, reload_err)) {
                 std::cerr << "[msifan-daemon] Reload apply warning: " << reload_err << "\n";
             }
         }
 
-        int timeout_ms = (cfg.reapply_interval_sec > 0) ? (cfg.reapply_interval_sec * 1000) : 10000;
+        int timeout_ms = (cfg.pid_smooth && cfg.mode == msifan::FanMode::Advanced)
+            ? 2000
+            : ((cfg.reapply_interval_sec > 0) ? (cfg.reapply_interval_sec * 1000) : 10000);
         pollfd pfd{srv_fd, POLLIN, 0};
         int rc = poll(&pfd, 1, timeout_ms);
         if (rc > 0 && (pfd.revents & POLLIN)) {
             int client_fd = accept(srv_fd, nullptr, nullptr);
             if (client_fd >= 0) {
+                msifan::FanConfig prev_cfg = cfg;
                 handle_client(client_fd, ec, cfg, config_path);
                 close(client_fd);
+                if (cfg.pid_smooth != prev_cfg.pid_smooth || cfg.mode != prev_cfg.mode) {
+                    cpu_pid.reset();
+                    gpu_pid.reset();
+                }
             }
-        } else if (rc == 0 && cfg.reapply_interval_sec > 0) {
-            // Periodic check: if EC mode drifted (e.g. after suspend/resume), reapply curve
+        } else if (rc == 0) {
+            // Check if EC mode drifted (e.g. after suspend/resume)
             uint8_t mode_byte = 0;
             if (ec.read_byte(msifan::ec_reg::FAN_MODE, mode_byte) &&
                 mode_byte != static_cast<uint8_t>(cfg.mode)) {
                 std::string re_err;
                 ec.apply_config(cfg, re_err);
+                cpu_pid.reset();
+                gpu_pid.reset();
+            }
+
+            if (cfg.pid_smooth && cfg.mode == msifan::FanMode::Advanced && ec.is_writable()) {
+                uint8_t ct = 0, gt = 0;
+                if (ec.read_byte(msifan::ec_reg::CPU_TEMP, ct)) {
+                    int spd = cpu_pid.update(cfg.cpu_curve, ct);
+                    if (spd != cpu_pid.last_written && ec.write_flat_speed(true, static_cast<uint8_t>(spd))) {
+                        cpu_pid.last_written = spd;
+                    }
+                }
+                if (ec.read_byte(msifan::ec_reg::GPU_TEMP, gt)) {
+                    int spd = gpu_pid.update(cfg.gpu_curve, gt);
+                    if (spd != gpu_pid.last_written && ec.write_flat_speed(false, static_cast<uint8_t>(spd))) {
+                        gpu_pid.last_written = spd;
+                    }
+                }
             }
         }
     }

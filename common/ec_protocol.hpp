@@ -111,6 +111,7 @@ struct FanConfig {
     FanMode mode = FanMode::Advanced;
     FanCurve cpu_curve = FanCurve::preset_balanced();
     FanCurve gpu_curve = FanCurve::preset_balanced();
+    bool pid_smooth = true;
     int reapply_interval_sec = 10;
 
     void sanitize() {
@@ -167,6 +168,7 @@ inline std::string serialize_config(const FanConfig& cfg) {
         << "cpu_speeds=" << join_u8(cfg.cpu_curve.speeds) << "\n"
         << "gpu_temps=" << join_u8(cfg.gpu_curve.temps) << "\n"
         << "gpu_speeds=" << join_u8(cfg.gpu_curve.speeds) << "\n"
+        << "pid_smooth=" << (cfg.pid_smooth ? 1 : 0) << "\n"
         << "reapply_interval_sec=" << cfg.reapply_interval_sec << "\n";
     return oss.str();
 }
@@ -192,6 +194,8 @@ inline void parse_config_text(const std::string& text, FanConfig& cfg) {
             parse_u8_list(val, cfg.gpu_curve.temps);
         } else if (key == "gpu_speeds") {
             parse_u8_list(val, cfg.gpu_curve.speeds);
+        } else if (key == "pid_smooth") {
+            cfg.pid_smooth = (val == "1" || val == "true");
         } else if (key == "reapply_interval_sec") {
             try { cfg.reapply_interval_sec = std::stoi(val); } catch (...) {}
         }
