@@ -44,8 +44,8 @@ sudo pacman -S base-devel qt6-base
 ## Сборка и установка
 
 ```bash
-git clone <URL_РЕПОЗИТОРИЯ>
-cd msifan
+git clone https://github.com/77772687621521721672214621/msi.git
+cd msi
 sudo ./install.sh
 ```
 
