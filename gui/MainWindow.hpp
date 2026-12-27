@@ -12,6 +12,7 @@ class QTabWidget;
 class QTimer;
 class DesktopWidget;
 class FanCurveWidget;
+class MonitoringWidget;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -55,6 +56,7 @@ private:
     QTabWidget* tabs_           = nullptr;
     FanCurveWidget* cpu_widget_ = nullptr;
     FanCurveWidget* gpu_widget_ = nullptr;
+    MonitoringWidget* mon_widget_ = nullptr;
     QPushButton* apply_btn_     = nullptr;
     QPushButton* widget_btn_    = nullptr;
 

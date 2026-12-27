@@ -2,6 +2,7 @@
 #include "DesktopWidget.hpp"
 #include "FanCurveWidget.hpp"
 #include "FanIcon.hpp"
+#include "MonitoringWidget.hpp"
 
 #include <QAction>
 #include <QApplication>
@@ -92,8 +93,10 @@ MainWindow::MainWindow(const QString& socket_path, bool force_widget, QWidget* p
     tabs_ = new QTabWidget(central);
     cpu_widget_ = new FanCurveWidget(QColor(59, 130, 246), tabs_);
     gpu_widget_ = new FanCurveWidget(QColor(16, 185, 129), tabs_);
+    mon_widget_ = new MonitoringWidget(tabs_);
     tabs_->addTab(cpu_widget_, "CPU Fan Curve");
     tabs_->addTab(gpu_widget_, "GPU Fan Curve");
+    tabs_->addTab(mon_widget_, "Monitoring");
     root->addWidget(tabs_, 1);
 
     summary_lbl_ = new QLabel(central);
@@ -365,6 +368,7 @@ void MainWindow::pollTelemetry() {
 
     cpu_widget_->setCurrentTemp(t.cpu_temp);
     gpu_widget_->setCurrentTemp(t.gpu_temp);
+    if (mon_widget_) mon_widget_->pushTelemetry(t);
     if (desktop_widget_) desktop_widget_->updateTelemetry(t);
 
     if (tray_) {
@@ -389,7 +393,9 @@ void MainWindow::pollTelemetry() {
         gpu_widget_->setCurve(config_.gpu_curve);
         int idx = mode_combo_->findData(static_cast<int>(config_.mode));
         if (idx >= 0) mode_combo_->setCurrentIndex(idx);
-        tabs_->setEnabled(config_.mode == msifan::FanMode::Advanced);
+        bool adv = (config_.mode == msifan::FanMode::Advanced);
+        cpu_widget_->setEnabled(adv);
+        gpu_widget_->setEnabled(adv);
         updating_ui_ = false;
         updateCurveSummary();
     }
@@ -407,7 +413,9 @@ void MainWindow::pollTelemetry() {
 void MainWindow::onModeChanged(int index) {
     if (updating_ui_) return;
     config_.mode = static_cast<msifan::FanMode>(mode_combo_->itemData(index).toInt());
-    tabs_->setEnabled(config_.mode == msifan::FanMode::Advanced);
+    bool adv = (config_.mode == msifan::FanMode::Advanced);
+    cpu_widget_->setEnabled(adv);
+    gpu_widget_->setEnabled(adv);
 }
 
 void MainWindow::applyPreset(const msifan::FanCurve& cpu, const msifan::FanCurve& gpu, msifan::FanMode mode) {
@@ -420,7 +428,9 @@ void MainWindow::applyPreset(const msifan::FanCurve& cpu, const msifan::FanCurve
     gpu_widget_->setCurve(config_.gpu_curve);
     int idx = mode_combo_->findData(static_cast<int>(config_.mode));
     if (idx >= 0) mode_combo_->setCurrentIndex(idx);
-    tabs_->setEnabled(config_.mode == msifan::FanMode::Advanced);
+    bool adv = (config_.mode == msifan::FanMode::Advanced);
+    cpu_widget_->setEnabled(adv);
+    gpu_widget_->setEnabled(adv);
     updating_ui_ = false;
     updateCurveSummary();
 }

@@ -8,8 +8,8 @@ BUILD_DIR := build
 DAEMON_BIN := $(BUILD_DIR)/msifan-daemon
 GUI_BIN    := $(BUILD_DIR)/msifan-gui
 
-MOC_SRCS := $(BUILD_DIR)/moc_FanCurveWidget.cpp $(BUILD_DIR)/moc_MainWindow.cpp $(BUILD_DIR)/moc_DesktopWidget.cpp
-GUI_SRCS := gui/main.cpp gui/FanCurveWidget.cpp gui/MainWindow.cpp gui/DesktopWidget.cpp $(MOC_SRCS)
+MOC_SRCS := $(BUILD_DIR)/moc_FanCurveWidget.cpp $(BUILD_DIR)/moc_MainWindow.cpp $(BUILD_DIR)/moc_DesktopWidget.cpp $(BUILD_DIR)/moc_MonitoringWidget.cpp
+GUI_SRCS := gui/main.cpp gui/FanCurveWidget.cpp gui/MainWindow.cpp gui/DesktopWidget.cpp gui/MonitoringWidget.cpp $(MOC_SRCS)
 
 .PHONY: all clean
 
@@ -28,6 +28,9 @@ $(BUILD_DIR)/moc_MainWindow.cpp: gui/MainWindow.hpp | $(BUILD_DIR)
 	$(MOC) $< -o $@
 
 $(BUILD_DIR)/moc_DesktopWidget.cpp: gui/DesktopWidget.hpp | $(BUILD_DIR)
+	$(MOC) $< -o $@
+
+$(BUILD_DIR)/moc_MonitoringWidget.cpp: gui/MonitoringWidget.hpp | $(BUILD_DIR)
 	$(MOC) $< -o $@
 
 $(GUI_BIN): $(GUI_SRCS) common/ec_protocol.hpp gui/FanIcon.hpp | $(BUILD_DIR)
