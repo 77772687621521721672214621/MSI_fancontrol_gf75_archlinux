@@ -150,6 +150,8 @@ DesktopWidget::DesktopWidget(QWidget* parent)
     agy_timer_ = new QTimer(this);
     agy_timer_->setInterval(90000);
     connect(agy_timer_, &QTimer::timeout, this, &DesktopWidget::refreshQuotas);
+    show_limits_ = s.value("show_limits", QDir(QDir::homePath() + "/.local/share/msifan/bin").exists()).toBool();
+    resizeCard();
     agy_timer_->start();
 
 }
@@ -158,12 +160,12 @@ void DesktopWidget::resizeCard() {
     int h = 142 + 20 + (agy_groups_.isEmpty() ? 20 : 0);
     for (const auto& g : agy_groups_) h += 22 + 20 * g.buckets.size();
     h += 14 + 20 + 20 * std::max<qsizetype>(1, codex_limits_.size()) + 12;
-    setFixedSize(268, h);
+    setFixedSize(268, show_limits_ ? h : 140);
     update();
 }
 
 void DesktopWidget::refreshQuotas() {
-    if (!isVisible()) return;
+    if (!isVisible() || !show_limits_) return;
     fetchAgyUsage();
     if (codex_->state() != QProcess::NotRunning) return;
     QString bin = quotaCli("codex");
@@ -385,6 +387,7 @@ void DesktopWidget::paintEvent(QPaintEvent*) {
                QString("Wi-Fi: %1°C").arg(telemetry_.wifi_temp));
 
     p.setPen(QPen(QColor(255, 255, 255, 26), 1));
+    if (!show_limits_) return;
     p.drawLine(14, 134, width() - 14, 134);
 
     int y = 142;
@@ -508,7 +511,16 @@ void DesktopWidget::contextMenuEvent(QContextMenuEvent* event) {
     menu.addAction("Open MSI Fan Control", this, [this]() {
         emit openMainWindowRequested();
     });
-    menu.addAction("Refresh limits", this, &DesktopWidget::refreshQuotas);
+    auto* limits = menu.addAction("Show usage limits");
+    limits->setCheckable(true);
+    limits->setChecked(show_limits_);
+    connect(limits, &QAction::toggled, this, [this](bool enabled) {
+        show_limits_ = enabled;
+        QSettings("msifan", "msifan-gui").setValue("show_limits", enabled);
+        resizeCard();
+        refreshQuotas();
+    });
+    if (show_limits_) menu.addAction("Refresh limits", this, &DesktopWidget::refreshQuotas);
     menu.addAction("Hide Widget", this, [this]() {
         emit hideWidgetRequested();
     });

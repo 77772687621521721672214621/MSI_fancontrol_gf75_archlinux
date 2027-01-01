@@ -5,6 +5,8 @@ ConditionPathExists=/sys/class/dmi/id/board_name
 
 [Service]
 Type=simple
+Group=msifan
+ExecCondition=/usr/local/bin/msifan-daemon --check-model
 ExecStartPre=/usr/bin/modprobe ec_sys write_support=1
 ExecStart=/usr/local/bin/msifan-daemon
 ExecReload=/bin/kill -HUP $MAINPID

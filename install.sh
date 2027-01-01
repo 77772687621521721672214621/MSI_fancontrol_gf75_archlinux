@@ -10,7 +10,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 echo "1. Сборка msifan-daemon и msifan-gui..."
-make -j"$(nproc)"
+if [[ -n "${SUDO_USER:-}" ]]; then
+    sudo -u "$SUDO_USER" make -j"$(nproc)"
+else
+    make -j"$(nproc)"
+fi
+
+build/msifan-daemon --check-model
+getent group msifan >/dev/null || groupadd --system msifan
+if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
+    usermod -aG msifan "$SUDO_USER"
+fi
 
 echo "2. Установка бинарников в /usr/local/bin..."
 install -Dm755 build/msifan-daemon /usr/local/bin/msifan-daemon
@@ -27,7 +37,8 @@ modprobe ec_sys write_support=1
 echo "4. Установка и запуск systemd-сервиса..."
 install -Dm644 systemd/msifan-daemon.service /etc/systemd/system/msifan-daemon.service
 systemctl daemon-reload
-systemctl enable --now msifan-daemon.service
+systemctl enable msifan-daemon.service
+systemctl restart msifan-daemon.service
 
 echo "5. Установка ярлыка приложения и автозапуска трея..."
 install -Dm644 msifan-gui.desktop /usr/local/share/applications/msifan-gui.desktop
@@ -43,5 +54,5 @@ Terminal=false
 X-KDE-autostart-after=panel
 EOF
 
-echo "Готово! Демон запущен в автозапуске."
+echo "Выйдите из сеанса и войдите снова для применения прав группы msifan."
 echo "Откройте 'MSI Fan Control' в меню приложений или выполните: msifan-gui"

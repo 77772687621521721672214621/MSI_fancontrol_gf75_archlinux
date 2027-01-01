@@ -18,12 +18,12 @@ MonitoringWidget::MonitoringWidget(QWidget* parent) : QWidget(parent) {
 void MonitoringWidget::readSystemStats(int& out_mhz, int& out_cpu_load, int& out_ram_pct,
                                        double& out_ram_used_gb, double& out_ram_tot_gb,
                                        double& out_swap_used_gb, double& out_swap_tot_gb) {
-    // Average CPU frequency across cores 0..5
-    long sum_khz = 0;
+    // Average CPU frequency across online cores
+    long long sum_khz = 0;
     int count = 0;
-    for (int i = 0; i < 12; ++i) {
+    for (int i = 0; i < 64; ++i) {
         std::ifstream f("/sys/devices/system/cpu/cpu" + std::to_string(i) + "/cpufreq/scaling_cur_freq");
-        long khz = 0;
+        long long khz = 0;
         if (f >> khz) {
             sum_khz += khz;
             ++count;
@@ -53,13 +53,16 @@ void MonitoringWidget::readSystemStats(int& out_mhz, int& out_cpu_load, int& out
         }
     }
 
-    // RAM & Swap from /proc/meminfo
-    long mem_tot_kb = 0, mem_avail_kb = 0, swap_tot_kb = 0, swap_free_kb = 0;
+    // RAM & Swap from /proc/meminfo (line-by-line so unitless lines never break parsing)
+    long long mem_tot_kb = 0, mem_avail_kb = 0, swap_tot_kb = 0, swap_free_kb = 0;
     {
         std::ifstream f("/proc/meminfo");
-        std::string key, unit;
-        long val = 0;
-        while (f >> key >> val >> unit) {
+        std::string line;
+        while (std::getline(f, line)) {
+            std::istringstream iss(line);
+            std::string key;
+            long long val = 0;
+            if (!(iss >> key >> val)) continue;
             if (key == "MemTotal:") mem_tot_kb = val;
             else if (key == "MemAvailable:") mem_avail_kb = val;
             else if (key == "SwapTotal:") swap_tot_kb = val;
@@ -67,10 +70,10 @@ void MonitoringWidget::readSystemStats(int& out_mhz, int& out_cpu_load, int& out
         }
     }
     out_ram_tot_gb = mem_tot_kb / (1024.0 * 1024.0);
-    out_ram_used_gb = std::max(0L, mem_tot_kb - mem_avail_kb) / (1024.0 * 1024.0);
+    out_ram_used_gb = std::max(0LL, mem_tot_kb - mem_avail_kb) / (1024.0 * 1024.0);
     out_ram_pct = (mem_tot_kb > 0) ? static_cast<int>((mem_tot_kb - mem_avail_kb) * 100 / mem_tot_kb) : 0;
     out_swap_tot_gb = swap_tot_kb / (1024.0 * 1024.0);
-    out_swap_used_gb = std::max(0L, swap_tot_kb - swap_free_kb) / (1024.0 * 1024.0);
+    out_swap_used_gb = std::max(0LL, swap_tot_kb - swap_free_kb) / (1024.0 * 1024.0);
 }
 
 void MonitoringWidget::pushTelemetry(const msifan::Telemetry& t) {
@@ -142,8 +145,9 @@ void MonitoringWidget::drawGraph(QPainter& p, const QRectF& r, const QString& ti
     auto drawSeries = [&](const QVector<int>& vals, const QColor& col) {
         if (vals.size() < 2) return;
         QPainterPath path;
+        int offset = MAX_SAMPLES - vals.size();
         for (int i = 0; i < vals.size(); ++i) {
-            double x = plot.left() + (static_cast<double>(i) / (MAX_SAMPLES - 1)) * plot.width();
+            double x = plot.left() + (static_cast<double>(offset + i) / (MAX_SAMPLES - 1)) * plot.width();
             double norm = std::clamp(static_cast<double>(vals[i]) / y_max, 0.0, 1.0);
             double y = plot.bottom() - norm * plot.height();
             if (i == 0) path.moveTo(x, y);
@@ -181,15 +185,20 @@ void MonitoringWidget::paintEvent(QPaintEvent*) {
     QRectF g1(pad, pad, width() - pad * 2, gh);
     QRectF g2(pad, pad * 2 + gh, width() - pad * 2, gh);
 
+    int max_rpm_seen = 6000;
+    for (int r : cpu_r) max_rpm_seen = std::max(max_rpm_seen, r);
+    for (int r : gpu_r) max_rpm_seen = std::max(max_rpm_seen, r);
+    int rpm_ymax = ((max_rpm_seen + 999) / 1000) * 1000;
+
     drawGraph(p, g1, "Temperatures (90s)",
-              QColor(59, 130, 246), QString("CPU %1C").arg(last_t_.cpu_temp), cpu_t,
-              QColor(16, 185, 129), QString("GPU %1C").arg(last_t_.gpu_temp), gpu_t,
+              QColor(59, 130, 246), QString("CPU %1°C").arg(last_t_.cpu_temp), cpu_t,
+              QColor(16, 185, 129), QString("GPU %1°C").arg(last_t_.gpu_temp), gpu_t,
               100, "°");
 
     drawGraph(p, g2, "Fan Speed (90s)",
               QColor(59, 130, 246), QString("CPU %1").arg(last_t_.cpu_rpm), cpu_r,
               QColor(16, 185, 129), QString("GPU %1").arg(last_t_.gpu_rpm), gpu_r,
-              6000, "");
+              rpm_ymax, "");
 
     // Bottom live stats strip
     QRectF bar(pad, g2.bottom() + pad, width() - pad * 2, info_h - pad);

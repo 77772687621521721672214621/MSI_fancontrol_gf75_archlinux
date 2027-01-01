@@ -1,9 +1,18 @@
 [Desktop Entry]
 Type=Application
 Name=MSI Fan Control
-Comment=Custom fan curve editor for MSI GF75 Thin
+Comment=Fan curves for the MSI GF75 Thin and Linux sensor monitoring
 Exec=/usr/local/bin/msifan-gui
 Icon=sensors-fan-symbolic
 Terminal=false
-Categories=System;Settings;HardwareSettings;
+Categories=Settings;HardwareSettings;
 Keywords=fan;curve;msi;cooling;temperature;
+Actions=Monitor;Demo;
+
+[Desktop Action Monitor]
+Name=Sensors (read-only)
+Exec=/usr/local/bin/msifan-gui --monitor
+
+[Desktop Action Demo]
+Name=Try fan curves
+Exec=/usr/local/bin/msifan-gui --demo

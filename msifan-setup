@@ -26,4 +26,4 @@ for cli in codex agy; do
         "$bin" login
     fi
 done
-echo "Right-click the widget and select Refresh limits."
+echo "Right-click the widget and enable Show usage limits."

@@ -34,7 +34,35 @@ namespace ec_reg {
     constexpr uint8_t CPU_RPM_ALT_LO  = 0xC9;
 
     constexpr uint8_t FAN_MODE        = 0xF4;
+    constexpr uint8_t KBD_BACKLIGHT   = 0xF3; // 0x80=Off, 0x81=Low, 0x82=Med, 0x83=High
 } // namespace ec_reg
+
+enum class KbdEffect : uint8_t {
+    Static    = 0,
+    Breathing = 1,
+    Heartbeat = 2,
+    Thermal   = 3,
+    Strobe    = 4,
+};
+
+inline const char* kbd_effect_to_str(KbdEffect e) {
+    switch (e) {
+        case KbdEffect::Static:    return "static";
+        case KbdEffect::Breathing: return "breathing";
+        case KbdEffect::Heartbeat: return "heartbeat";
+        case KbdEffect::Thermal:   return "thermal";
+        case KbdEffect::Strobe:    return "strobe";
+    }
+    return "static";
+}
+
+inline KbdEffect str_to_kbd_effect(const std::string& s) {
+    if (s == "breathing") return KbdEffect::Breathing;
+    if (s == "heartbeat") return KbdEffect::Heartbeat;
+    if (s == "thermal")   return KbdEffect::Thermal;
+    if (s == "strobe")    return KbdEffect::Strobe;
+    return KbdEffect::Static;
+}
 
 enum class FanMode : uint8_t {
     Auto     = 0x0D,
@@ -114,10 +142,16 @@ struct FanConfig {
     bool pid_smooth = true;
     int reapply_interval_sec = 10;
 
+    KbdEffect kbd_effect = KbdEffect::Static;
+    int kbd_level = 3; // 0..3
+    int kbd_speed = 50; // 1..100
+
     void sanitize() {
         cpu_curve.sanitize();
         gpu_curve.sanitize();
         reapply_interval_sec = std::clamp(reapply_interval_sec, 0, 300);
+        kbd_level = std::clamp(kbd_level, 0, 3);
+        kbd_speed = std::clamp(kbd_speed, 1, 100);
     }
 };
 
@@ -169,7 +203,10 @@ inline std::string serialize_config(const FanConfig& cfg) {
         << "gpu_temps=" << join_u8(cfg.gpu_curve.temps) << "\n"
         << "gpu_speeds=" << join_u8(cfg.gpu_curve.speeds) << "\n"
         << "pid_smooth=" << (cfg.pid_smooth ? 1 : 0) << "\n"
-        << "reapply_interval_sec=" << cfg.reapply_interval_sec << "\n";
+        << "reapply_interval_sec=" << cfg.reapply_interval_sec << "\n"
+        << "kbd_effect=" << kbd_effect_to_str(cfg.kbd_effect) << "\n"
+        << "kbd_level=" << cfg.kbd_level << "\n"
+        << "kbd_speed=" << cfg.kbd_speed << "\n";
     return oss.str();
 }
 
@@ -198,6 +235,12 @@ inline void parse_config_text(const std::string& text, FanConfig& cfg) {
             cfg.pid_smooth = (val == "1" || val == "true");
         } else if (key == "reapply_interval_sec") {
             try { cfg.reapply_interval_sec = std::stoi(val); } catch (...) {}
+        } else if (key == "kbd_effect") {
+            cfg.kbd_effect = str_to_kbd_effect(val);
+        } else if (key == "kbd_level") {
+            try { cfg.kbd_level = std::stoi(val); } catch (...) {}
+        } else if (key == "kbd_speed") {
+            try { cfg.kbd_speed = std::stoi(val); } catch (...) {}
         }
     }
     cfg.sanitize();

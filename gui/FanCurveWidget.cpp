@@ -93,6 +93,9 @@ void FanCurveWidget::paintEvent(QPaintEvent*) {
     gridColor.setAlpha(32);
 
     p.fillRect(rect(), palette().color(QPalette::Window));
+    if (!isEnabled()) {
+        p.setOpacity(0.45);
+    }
     p.setPen(QPen(gridColor, 1));
     p.setBrush(bg);
     p.drawRoundedRect(r, 6, 6);
@@ -141,11 +144,13 @@ void FanCurveWidget::paintEvent(QPaintEvent*) {
     p.fillPath(fillPath, fillCol);
 
     p.setPen(QPen(accent_, 2.5));
+    p.setBrush(Qt::NoBrush);
     p.drawPath(stepPath);
 
     // Live temperature line
-    if (current_temp_ >= TEMP_MIN && current_temp_ <= TEMP_MAX) {
-        double lx = pointToScreen(current_temp_, 0).x();
+    if (current_temp_ > 0) {
+        int clamped_t = std::clamp(current_temp_, TEMP_MIN, TEMP_MAX);
+        double lx = pointToScreen(clamped_t, 0).x();
         QColor liveCol(245, 158, 11);
         p.setPen(QPen(liveCol, 1.8, Qt::DashDotLine));
         p.drawLine(QPointF(lx, r.top()), QPointF(lx, r.bottom()));
@@ -180,6 +185,12 @@ void FanCurveWidget::paintEvent(QPaintEvent*) {
         p.setPen(palette().color(QPalette::ToolTipText));
         p.drawText(badge, Qt::AlignCenter, label);
     }
+
+    if (!isEnabled()) {
+        p.setOpacity(1.0);
+        p.setPen(fg);
+        p.drawText(r, Qt::AlignCenter, "Switch Fan Mode to Custom Curve (Advanced) to edit");
+    }
 }
 
 void FanCurveWidget::mousePressEvent(QMouseEvent* event) {
@@ -196,8 +207,8 @@ void FanCurveWidget::mouseMoveEvent(QMouseEvent* event) {
 
         if (active_idx_ > 0) {
             int idx = active_idx_ - 1;
-            int min_t = (idx == 0) ? 30 : curve_.temps[idx - 1];
-            int max_t = (idx == 5) ? 95 : curve_.temps[idx + 1];
+            int min_t = (idx == 0) ? 32 : std::min(95, static_cast<int>(curve_.temps[idx - 1]) + 2);
+            int max_t = (idx == 5) ? 95 : std::max(min_t, static_cast<int>(curve_.temps[idx + 1]) - 2);
             int new_temp = std::clamp(screenToTemp(event->position().x()), min_t, max_t);
             curve_.temps[idx] = static_cast<uint8_t>(new_temp);
         }

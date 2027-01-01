@@ -23,7 +23,7 @@ all: $(DAEMON_BIN) $(GUI_BIN)
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
-$(DAEMON_BIN): daemon/main.cpp common/ec_protocol.hpp | $(BUILD_DIR)
+$(DAEMON_BIN): daemon/main.cpp common/ec_protocol.hpp common/hardware.hpp | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) daemon/main.cpp -o $@
 
 $(BUILD_DIR)/moc_FanCurveWidget.cpp: gui/FanCurveWidget.hpp | $(BUILD_DIR)
@@ -38,8 +38,15 @@ $(BUILD_DIR)/moc_DesktopWidget.cpp: gui/DesktopWidget.hpp | $(BUILD_DIR)
 $(BUILD_DIR)/moc_MonitoringWidget.cpp: gui/MonitoringWidget.hpp | $(BUILD_DIR)
 	$(MOC) $< -o $@
 
-$(GUI_BIN): $(GUI_SRCS) Makefile common/ec_protocol.hpp gui/FanIcon.hpp | $(BUILD_DIR)
+$(GUI_BIN): $(GUI_SRCS) Makefile common/ec_protocol.hpp common/hardware.hpp gui/FanIcon.hpp gui/Sensors.hpp | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) $(GUI_SRCS) $(QT_FLAGS) -o $@
 
 clean:
 	rm -rf $(BUILD_DIR)
+
+.PHONY: test
+test: $(BUILD_DIR)/profiles-test
+	QT_QPA_PLATFORM=offscreen $<
+
+$(BUILD_DIR)/profiles-test: tests/profiles.cpp $(GUI_SRCS) common/ec_protocol.hpp common/hardware.hpp gui/FanIcon.hpp gui/Sensors.hpp Makefile | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -pthread $< $(filter-out gui/main.cpp,$(GUI_SRCS)) $(QT_FLAGS) -o $@

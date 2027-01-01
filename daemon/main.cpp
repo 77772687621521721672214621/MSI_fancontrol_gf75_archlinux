@@ -1,6 +1,9 @@
+#include "../common/hardware.hpp"
 #include "../common/ec_protocol.hpp"
 
 #include <cerrno>
+#include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
@@ -116,11 +119,15 @@ public:
                     return false;
                 }
             }
-            for (uint8_t i = 0; i < 7; ++i) {
-                if (!write_byte(msifan::ec_reg::CPU_SPEED_BASE + i, clean.cpu_curve.speeds[i]) ||
-                    !write_byte(msifan::ec_reg::GPU_SPEED_BASE + i, clean.gpu_curve.speeds[i])) {
-                    err = std::string("Failed writing speed curve: ") + strerror(errno);
-                    return false;
+            // In PID Smooth mode, the PID loop writes flat smooth speeds itself;
+            // writing the raw stepped table here causes a momentary fan RPM jump.
+            if (!clean.pid_smooth) {
+                for (uint8_t i = 0; i < 7; ++i) {
+                    if (!write_byte(msifan::ec_reg::CPU_SPEED_BASE + i, clean.cpu_curve.speeds[i]) ||
+                        !write_byte(msifan::ec_reg::GPU_SPEED_BASE + i, clean.gpu_curve.speeds[i])) {
+                        err = std::string("Failed writing speed curve: ") + strerror(errno);
+                        return false;
+                    }
                 }
             }
         }
@@ -129,7 +136,15 @@ public:
             err = std::string("Failed writing fan mode: ") + strerror(errno);
             return false;
         }
+        if (clean.kbd_effect == msifan::KbdEffect::Static) {
+            write_kbd_level(clean.kbd_level);
+        }
         return true;
+    }
+
+    bool write_kbd_level(int level) {
+        uint8_t val = static_cast<uint8_t>(0x80 + std::clamp(level, 0, 3));
+        return write_byte(msifan::ec_reg::KBD_BACKLIGHT, val);
     }
 
     bool write_flat_speed(bool is_cpu, uint8_t pct) {
@@ -152,10 +167,10 @@ private:
             std::string name;
             if (!std::getline(nf, name)) continue;
             std::string tpath = base + "/temp1_input";
-            if (name == "pch_cannonlake") pch_path_ = tpath;
-            else if (name == "nvme") nvme_path_ = tpath;
-            else if (name == "acpitz") acpi_path_ = tpath;
-            else if (name == "iwlwifi_1") wifi_path_ = tpath;
+            if (pch_path_.empty() && name.rfind("pch_", 0) == 0) pch_path_ = tpath;
+            else if (nvme_path_.empty() && name == "nvme") nvme_path_ = tpath;
+            else if (acpi_path_.empty() && name == "acpitz") acpi_path_ = tpath;
+            else if (wifi_path_.empty() && name.rfind("iwlwifi", 0) == 0) wifi_path_ = tpath;
         }
         closedir(dir);
     }
@@ -225,7 +240,11 @@ int setup_server_socket(const std::string& sock_path) {
         close(fd);
         return -1;
     }
-    chmod(sock_path.c_str(), 0666);
+    if (chmod(sock_path.c_str(), 0660) < 0) {
+        close(fd);
+        unlink(sock_path.c_str());
+        return -1;
+    }
     if (listen(fd, 8) < 0) {
         close(fd);
         return -1;
@@ -306,8 +325,11 @@ void handle_client(int client_fd, EcController& ec, msifan::FanConfig& cfg,
 }
 
 struct PidChannel {
-    double prev_temp = -1.0;
+    double ema_temp = -1.0;
+    double prev_ema = -1.0;
+    double last_eval_temp = -1.0;
     double current_speed = -1.0;
+    bool fan_running = false;
     int last_written = -1;
 
     static double eval_curve(const msifan::FanCurve& c, double temp) {
@@ -328,32 +350,90 @@ struct PidChannel {
     }
 
     int update(const msifan::FanCurve& c, int temp_c) {
-        double temp = static_cast<double>(temp_c);
-        double base = eval_curve(c, temp);
+        double raw = static_cast<double>(temp_c);
 
-        // Derivative term: pre-emptively boost on rapid heat rise
-        double d_boost = 0.0;
-        if (prev_temp >= 0.0 && temp > prev_temp) {
-            d_boost = (temp - prev_temp) * 2.5;
+        // Low-pass EMA filter ignores 1-2s micro-spikes; bypass at >= 85C for safety
+        if (ema_temp < 0.0 || raw >= 85.0) {
+            ema_temp = raw;
+        } else {
+            ema_temp = 0.25 * raw + 0.75 * ema_temp;
         }
-        prev_temp = temp;
+
+        // Deadband: ignore < 1.5C jitter unless high temp
+        if (last_eval_temp < 0.0 || std::fabs(ema_temp - last_eval_temp) >= 1.5 || raw >= 85.0) {
+            last_eval_temp = ema_temp;
+        }
+
+        double eff_temp = last_eval_temp;
+        double base = eval_curve(c, eff_temp);
+
+        // Find the FIRST non-zero speed zone (works even if speeds[0]=0 AND speeds[1]=0!)
+        int first_on = -1;
+        for (int i = 0; i < 7; ++i) {
+            if (c.speeds[i] > 0) {
+                first_on = i;
+                break;
+            }
+        }
+
+        // Schmitt-trigger hysteresis for 0-RPM <-> active transition
+        if (first_on > 0) {
+            double thresh  = static_cast<double>(c.temps[first_on - 1]);
+            double min_spd = static_cast<double>(c.speeds[first_on]);
+            double start_t = thresh + 2.0;
+            double stop_t  = thresh - 4.0;
+            if (!fan_running) {
+                if (eff_temp >= start_t || raw >= 85.0) {
+                    fan_running = true;
+                    base = std::max(base, min_spd);
+                } else {
+                    base = 0.0;
+                }
+            } else {
+                if (eff_temp <= stop_t) {
+                    fan_running = false;
+                    base = 0.0;
+                } else {
+                    base = std::max(base, min_spd);
+                }
+            }
+        } else {
+            fan_running = (first_on == 0);
+        }
+
+        // Smooth derivative term on filtered EMA temperature (only when fan is running)
+        double d_boost = 0.0;
+        if (fan_running && prev_ema >= 0.0 && (ema_temp - prev_ema) > 1.0) {
+            d_boost = std::min(12.0, (ema_temp - prev_ema) * 2.0);
+        }
+        prev_ema = ema_temp;
 
         double target = std::clamp(base + d_boost, 0.0, 100.0);
         if (current_speed < 0.0) {
             current_speed = target;
+        } else if (!fan_running) {
+            // Smooth spin-down to 0%
+            current_speed = std::max(0.0, current_speed - 5.0);
         } else if (target > current_speed) {
-            // Fast ramp up to catch thermal spikes
-            current_speed = std::min(target, current_speed + 12.0);
+            double step_up = (raw >= 85.0) ? 15.0 : 5.0;
+            current_speed = std::min(target, current_speed + step_up);
         } else if (target < current_speed) {
-            // Smooth ramp down (hysteresis) to prevent fan pulsing
-            current_speed = std::max(target, current_speed - 3.0);
+            current_speed = std::max(target, current_speed - 2.0);
         }
-        return std::clamp(static_cast<int>(current_speed + 0.5), 0, 100);
+        int out = std::clamp(static_cast<int>(current_speed + 0.5), 0, 100);
+        // Avoid writing 1% micro-jitter unless hitting 0%, 100%, or >= 85C
+        if (last_written >= 0 && out != 0 && out != 100 && raw < 85.0 && std::abs(out - last_written) < 2) {
+            return last_written;
+        }
+        return out;
     }
 
     void reset() {
-        prev_temp = -1.0;
+        ema_temp = -1.0;
+        prev_ema = -1.0;
+        last_eval_temp = -1.0;
         current_speed = -1.0;
+        fan_running = false;
         last_written = -1;
     }
 };
@@ -363,12 +443,15 @@ struct PidChannel {
 int main(int argc, char* argv[]) {
     bool dry_run = false;
     bool once = false;
+    bool check_model = false;
     std::string config_path = msifan::CONFIG_PATH;
     std::string socket_path = msifan::SOCKET_PATH;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
-        if (arg == "--dry-run") {
+        if (arg == "--check-model") {
+            check_model = true;
+        } else if (arg == "--dry-run") {
             dry_run = true;
         } else if (arg == "--once") {
             once = true;
@@ -377,9 +460,17 @@ int main(int argc, char* argv[]) {
         } else if (arg == "--socket" && i + 1 < argc) {
             socket_path = argv[++i];
         } else if (arg == "--help" || arg == "-h") {
-            std::cout << "Usage: msifan-daemon [--dry-run] [--once] [--config PATH] [--socket PATH]\n";
+            std::cout << "Usage: msifan-daemon [--check-model] [--dry-run] [--once] [--config PATH] [--socket PATH]\n";
             return 0;
         }
+    }
+
+    if (check_model || !dry_run) {
+        if (!msifan::supportsControl()) {
+            std::cerr << "Unsupported model. Use msifan-gui --monitor for read-only sensors.\n";
+            return 1;
+        }
+        if (check_model) return 0;
     }
 
     signal(SIGINT, handle_sigterm);
@@ -407,6 +498,11 @@ int main(int argc, char* argv[]) {
     }
 
     PidChannel cpu_pid, gpu_pid;
+    int kbd_step = 0;
+    int last_kbd_lvl = -1;
+    // Trigger initial PID/kbd ticks immediately on startup (no 2s stale-speed window)
+    auto last_pid_at = std::chrono::steady_clock::now() - std::chrono::hours(1);
+    auto last_kbd_at = std::chrono::steady_clock::now() - std::chrono::hours(1);
 
     while (g_running) {
         if (g_reload) {
@@ -414,15 +510,30 @@ int main(int argc, char* argv[]) {
             cfg = load_config(config_path);
             cpu_pid.reset();
             gpu_pid.reset();
+            last_kbd_lvl = -1;
+            last_pid_at = std::chrono::steady_clock::now() - std::chrono::hours(1);
+            last_kbd_at = std::chrono::steady_clock::now() - std::chrono::hours(1);
             std::string reload_err;
             if (!ec.apply_config(cfg, reload_err)) {
                 std::cerr << "[msifan-daemon] Reload apply warning: " << reload_err << "\n";
             }
         }
 
-        int timeout_ms = (cfg.pid_smooth && cfg.mode == msifan::FanMode::Advanced)
+        bool kbd_anim = (cfg.kbd_effect != msifan::KbdEffect::Static);
+        int kbd_ms = std::clamp(480 - (cfg.kbd_speed * 4), 80, 480);
+        int fan_ms = (cfg.pid_smooth && cfg.mode == msifan::FanMode::Advanced)
             ? 2000
             : ((cfg.reapply_interval_sec > 0) ? (cfg.reapply_interval_sec * 1000) : 10000);
+
+        auto now = std::chrono::steady_clock::now();
+        int rem_fan = std::max(0, fan_ms - static_cast<int>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(now - last_pid_at).count()));
+        int rem_kbd = kbd_anim
+            ? std::max(0, kbd_ms - static_cast<int>(
+                  std::chrono::duration_cast<std::chrono::milliseconds>(now - last_kbd_at).count()))
+            : rem_fan;
+        int timeout_ms = std::max(10, kbd_anim ? std::min(rem_kbd, rem_fan) : rem_fan);
+
         pollfd pfd{srv_fd, POLLIN, 0};
         int rc = poll(&pfd, 1, timeout_ms);
         if (rc > 0 && (pfd.revents & POLLIN)) {
@@ -434,10 +545,57 @@ int main(int argc, char* argv[]) {
                 if (cfg.pid_smooth != prev_cfg.pid_smooth || cfg.mode != prev_cfg.mode) {
                     cpu_pid.reset();
                     gpu_pid.reset();
+                    last_pid_at = std::chrono::steady_clock::now() - std::chrono::hours(1);
+                } else if (cfg.cpu_curve.temps != prev_cfg.cpu_curve.temps ||
+                           cfg.cpu_curve.speeds != prev_cfg.cpu_curve.speeds ||
+                           cfg.gpu_curve.temps != prev_cfg.gpu_curve.temps ||
+                           cfg.gpu_curve.speeds != prev_cfg.gpu_curve.speeds) {
+                    // Force immediate PID re-evaluation & write after curve edit
+                    cpu_pid.last_eval_temp = -1.0;
+                    gpu_pid.last_eval_temp = -1.0;
+                    cpu_pid.last_written = -1;
+                    gpu_pid.last_written = -1;
+                    last_pid_at = std::chrono::steady_clock::now() - std::chrono::hours(1);
+                }
+                if (cfg.kbd_effect != prev_cfg.kbd_effect || cfg.kbd_level != prev_cfg.kbd_level) {
+                    kbd_step = 0;
+                    last_kbd_lvl = -1;
+                    last_kbd_at = std::chrono::steady_clock::now() - std::chrono::hours(1);
                 }
             }
-        } else if (rc == 0) {
-            // Check if EC mode drifted (e.g. after suspend/resume)
+        }
+
+        // Always run scheduled keyboard animation & PID fan control even when GUI is polling
+        now = std::chrono::steady_clock::now();
+        if (kbd_anim && ec.is_writable()) {
+            auto kbd_elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_kbd_at).count();
+            if (kbd_elapsed >= kbd_ms) {
+                last_kbd_at = now;
+                int next_lvl = 0;
+                if (cfg.kbd_effect == msifan::KbdEffect::Breathing) {
+                    static constexpr int seq[] = {0, 1, 2, 3, 2, 1};
+                    next_lvl = seq[kbd_step % 6];
+                } else if (cfg.kbd_effect == msifan::KbdEffect::Heartbeat) {
+                    static constexpr int seq[] = {0, 3, 1, 3, 0, 0, 0};
+                    next_lvl = seq[kbd_step % 7];
+                } else if (cfg.kbd_effect == msifan::KbdEffect::Strobe) {
+                    next_lvl = (kbd_step % 2 == 0) ? 3 : 0;
+                } else if (cfg.kbd_effect == msifan::KbdEffect::Thermal) {
+                    uint8_t ct = 50;
+                    ec.read_byte(msifan::ec_reg::CPU_TEMP, ct);
+                    int base = (ct >= 78) ? 3 : (ct >= 65) ? 2 : (ct >= 52) ? 1 : 0;
+                    next_lvl = (kbd_step % 2 == 0) ? base : std::max(0, base - 1);
+                }
+                ++kbd_step;
+                if (next_lvl != last_kbd_lvl && ec.write_kbd_level(next_lvl)) {
+                    last_kbd_lvl = next_lvl;
+                }
+            }
+        }
+
+        auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_pid_at).count();
+        if (elapsed_ms >= fan_ms) {
+            last_pid_at = now;
             uint8_t mode_byte = 0;
             if (ec.read_byte(msifan::ec_reg::FAN_MODE, mode_byte) &&
                 mode_byte != static_cast<uint8_t>(cfg.mode)) {
@@ -448,16 +606,22 @@ int main(int argc, char* argv[]) {
             }
 
             if (cfg.pid_smooth && cfg.mode == msifan::FanMode::Advanced && ec.is_writable()) {
-                uint8_t ct = 0, gt = 0;
+                uint8_t ct = 0, gt = 0, cur_ec_spd = 0;
                 if (ec.read_byte(msifan::ec_reg::CPU_TEMP, ct)) {
                     int spd = cpu_pid.update(cfg.cpu_curve, ct);
-                    if (spd != cpu_pid.last_written && ec.write_flat_speed(true, static_cast<uint8_t>(spd))) {
+                    bool ec_drifted = ec.read_byte(msifan::ec_reg::CPU_SPEED_BASE, cur_ec_spd) &&
+                                      static_cast<int>(cur_ec_spd) != spd;
+                    if ((spd != cpu_pid.last_written || ec_drifted) &&
+                        ec.write_flat_speed(true, static_cast<uint8_t>(spd))) {
                         cpu_pid.last_written = spd;
                     }
                 }
                 if (ec.read_byte(msifan::ec_reg::GPU_TEMP, gt)) {
                     int spd = gpu_pid.update(cfg.gpu_curve, gt);
-                    if (spd != gpu_pid.last_written && ec.write_flat_speed(false, static_cast<uint8_t>(spd))) {
+                    bool ec_drifted = ec.read_byte(msifan::ec_reg::GPU_SPEED_BASE, cur_ec_spd) &&
+                                      static_cast<int>(cur_ec_spd) != spd;
+                    if ((spd != gpu_pid.last_written || ec_drifted) &&
+                        ec.write_flat_speed(false, static_cast<uint8_t>(spd))) {
                         gpu_pid.last_written = spd;
                     }
                 }

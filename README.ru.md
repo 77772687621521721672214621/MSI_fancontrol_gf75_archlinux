@@ -1,110 +1,69 @@
-# msifan
+# MSI Fan Control для Linux
 
-[English version](README.md)
+[English](README.md) · [Скачать для Arch Linux](https://github.com/77772687621521721672214621/MSI_fancontrol_gf75_archlinux/releases/latest)
 
-Лёгкое управление кулерами и графический интерфейс на Qt6 для ноутбуков **MSI GF75 Thin** (`MS-17F4`, контроллер EC G1/G1_1) под Linux (проверено на Arch Linux + KDE Plasma 6 Wayland).
+На MSI GF75 Thin можно настроить вентиляторы CPU и GPU по отдельности, переключать профили из трея и следить за температурой и оборотами.
 
-## Состав проекта
+![Редактор кривой CPU в деморежиме](docs/profiles.png)
 
-- **`msifan-daemon`** — фоновый `systemd`-сервис на C++17 без зависимости от Qt (~4 MB RAM, 0% CPU в простое). Работает с регистрами EC через модуль ядра `ec_sys` (`/sys/kernel/debug/ec/ec0/io`), применяет кривую при загрузке системы и восстанавливает режим после выхода из сна.
-- **`msifan-gui`** — нативное приложение на Qt6 Widgets, общается с демоном через сокет `/run/msifan.sock`:
-  - Интерактивный редактор 7-точечной кривой для CPU и GPU с отображением текущей температуры на графике.
-  - Пресеты (`Quiet`, `Balanced`, `Performance`) и режимы EC (`Custom Curve`, `Auto`, `Silent`, `Basic`).
-  - Анимированная иконка в трее (вращается при `RPM > 0`, останавливается при `0 RPM`).
-  - Полупрозрачный виджет рабочего стола с оборотами кулеров и температурами (`CPU`, `GPU`, `PCH`, `NVMe`, `Board`, `Wi-Fi`).
+## Совместимость
 
-## Карта регистров EC (`MS-17F4` / `CONF_G1_1`)
+Управление вентиляторами и подсветкой рассчитано на GF75 Thin с платой **MS-17F4** и картой регистров EC G1/G1_1. Проверено на GF75 Thin 9SCSR. Перед доступом к контроллеру демон проверяет производителя, модель и плату. Версию карты регистров нужно проверить отдельно.
 
-| Регистр | Назначение |
-| :--- | :--- |
-| `0x68` | Температура CPU (C) |
-| `0x6A..0x6F` | 6 порогов температуры CPU |
-| `0x72..0x78` | 7 значений скорости кулера CPU (%) |
-| `0x80` | Температура GPU (C) |
-| `0x82..0x87` | 6 порогов температуры GPU |
-| `0x8A..0x90` | 7 значений скорости кулера GPU (%) |
-| `0xC8..0xC9` / `0xCC..0xCD` | Тахометр кулера CPU (`RPM = 480000 / raw`) |
-| `0xCA..0xCB` | Тахометр кулера GPU (`RPM = 480000 / raw`) |
-| `0xF4` | Режим кулеров (`0x0D` Auto, `0x1D` Silent, `0x4D` Basic, `0x8D` Advanced) |
+На других ноутбуках открывается список датчиков только для чтения. Доступны температуры и обороты, которые Linux показывает через `/sys/class/hwmon`. На некоторых моделях обороты недоступны.
 
-> **Внимание:** Смещения регистров EC зависят от модели ноутбука. Перед запуском на других моделях MSI проверьте совместимость карты EC. При зависании EC выполните сброс (отключите питание и удерживайте кнопку включения 25-30 секунд).
+## Установка на Arch Linux x86_64
 
-## Зависимости
+Скачайте пакет и SHA256SUMS из одного релиза. В каталоге загрузок выполните
 
-- `g++` (C++17), `make`, `pkg-config`
-- `qt6-base` (`/usr/lib/qt6/moc`, `Qt6Widgets`)
-- Модуль ядра `ec_sys`
-
-Установка на Arch Linux:
-
-```bash
-sudo pacman -S base-devel qt6-base layer-shell-qt
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+sudo pacman -U ./msifan-1.0.0-1-x86_64.pkg.tar.zst
+msifan-gui --monitor
 ```
 
-## Сборка и установка
+Пакет оставляет сервис выключенным. Команда `msifan-gui --demo` открывает редактор с тестовыми данными. Для обоих режимов достаточно прав обычного пользователя.
 
-```bash
-git clone https://github.com/77772687621521721672214621/MSI_fancontrol_gf75_archlinux.git
-cd MSI_fancontrol_gf75_archlinux
-sudo ./install.sh
+## Управление на совместимом GF75 Thin
+
+Запись в EC может нарушить работу охлаждения. Проверьте модель и карту регистров. Не запускайте несколько программ управления вентиляторами одновременно. Выберите один способ установки.
+
+```sh
+msifan-daemon --check-model && sudo usermod -aG msifan "$USER"
 ```
 
-Скрипт `install.sh` выполняет:
-1. Сборку `build/msifan-daemon` и `build/msifan-gui`.
-2. Установку бинарников в `/usr/local/bin/`.
-3. Настройку автозагрузки `ec_sys` с параметром `write_support=1` (`/etc/modprobe.d/msifan-ec_sys.conf`, `/etc/modules-load.d/msifan-ec_sys.conf`).
-4. Установку и запуск сервиса `msifan-daemon.service`.
-5. Установку ярлыка `/usr/local/share/applications/msifan-gui.desktop` и автозапуска трея `/etc/xdg/autostart/msifan-tray.desktop`.
+Выйдите из сеанса и войдите снова. Затем выполните
 
-## Использование
-
-- Открыть редактор кривой: `msifan-gui`
-- Запуск только в трее: `msifan-gui --tray`
-- Запуск в трее с виджетом рабочего стола: `msifan-gui --widget`
-- Безопасный тест демона без записи в EC: `./build/msifan-daemon --dry-run`
-- Файл конфигурации: `/etc/msifan/config.ini`
-
-## Закрепление виджета на KDE Plasma Wayland
-
-На Wayland окна не могут сами задавать экранные координаты. Чтобы закрепить виджет в правом верхнем углу экрана `1920x1080`, добавьте правило KWin в `~/.config/kwinrulesrc`:
-
-```ini
-[1]
-Description=MSI Fan Widget
-below=true
-belowrule=2
-desktops=\0
-desktopsrule=2
-position=1652,16
-positionrule=2
-skippager=true
-skippagerrule=2
-skipswitcher=true
-skipswitcherrule=2
-skiptaskbar=true
-skiptaskbarrule=2
-title=MSI Fan Widget
-titlematch=1
-wmclass=msifan-gui
-wmclassmatch=1
-
-[General]
-count=1
-rules=1
+```sh
+sudo systemctl enable --now msifan-daemon.service
+msifan-gui
 ```
 
-Применить правила:
+Сервис загружает `ec_sys` с разрешением на запись. Пользователи группы msifan могут менять настройки вентиляторов и подсветки. Файл настроек — `/etc/msifan/config.ini`.
 
-```bash
-qdbus6 org.kde.KWin /KWin reconfigure
+Выберите профиль или перетащите точки на графике. **Apply & Save** применяет изменения, **Discard** отменяет правки. Профили из трея включаются сразу. Перед отключением сервиса примените **BIOS Auto**, чтобы вернуть управление прошивке.
+
+## Сборка из исходников
+
+```sh
+sudo pacman -S --needed base-devel qt6-base layer-shell-qt
+make
+make test
+./build/msifan-gui --monitor
 ```
 
-## Лицензия
+Для ручной установки на совместимом GF75 Thin выполните `sudo ./install.sh`. Скрипт устанавливает файлы в /usr/local, включает запись в EC при загрузке, запускает сервис и добавляет виджет в автозапуск. После установки заново войдите в сеанс.
 
-MIT
+## Виджет
 
-## Лимиты на рабочем столе
+Запустите `msifan-gui --widget`. Пункт **Show usage limits** в меню правой кнопки включает лимиты Antigravity и Codex. Для выбора программ и входа в свои аккаунты запустите `msifan-setup` без sudo. Codex показывает лимиты по подписке ChatGPT. Лимиты сообщений обычного чата сюда не входят.
 
-Установите Codex CLI и/или Antigravity CLI. После установки приложения запустите `msifan-setup` без sudo. Для Codex выберите вход через ChatGPT. Авторизацией управляет каждый CLI. Мастер создаёт только ссылки на программы в `~/.local/share/msifan/bin`. Если CLI установлен вместе с редактором, укажите полный путь к программе по запросу. Не вставляйте ключи в поле пути.
+## Поддержка другой модели
 
-Запустите `msifan-gui --widget`. Кольца показывают остаток лимитов Antigravity и Codex по подписке ChatGPT. Ограничения сообщений в обычном чате сюда не входят. Виджет обновляет данные каждые 90 секунд, пока виден. Для ручного обновления нажмите правой кнопкой и выберите **Refresh limits**. Для поддержки «Показать рабочий стол» на KDE Wayland установите LayerShellQt перед сборкой.
+[Создайте задачу](https://github.com/77772687621521721672214621/MSI_fancontrol_gf75_archlinux/issues/new) с моделью ноутбука, названием платы и списком доступных датчиков. Серийные номера и данные аккаунтов не нужны.
+
+```sh
+cat /sys/class/dmi/id/{product_name,board_name}
+```
+
+Лицензия MIT. Независимый проект.

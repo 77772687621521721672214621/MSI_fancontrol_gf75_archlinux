@@ -55,6 +55,7 @@ private:
     void configureLayerShell();
 
     msifan::Telemetry telemetry_;
+    bool show_limits_ = false;
     bool daemon_offline_ = false;
     QVector<AgyGroup> agy_groups_;
     QString agy_status_ = "Loading quota...";

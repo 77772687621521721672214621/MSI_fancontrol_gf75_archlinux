@@ -1,0 +1,36 @@
+pkgname=msifan
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Fan curves for MSI GF75 Thin (MS-17F4) and read-only Linux sensor monitoring"
+arch=('x86_64')
+url="https://github.com/77772687621521721672214621/MSI_fancontrol_gf75_archlinux"
+license=('MIT')
+depends=('gcc-libs' 'glibc' 'qt6-base' 'layer-shell-qt' 'systemd' 'kmod')
+options=('!debug')
+source=("$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
+sha256sums=('@SHA256@')
+
+build() {
+    cd "$pkgname-$pkgver"
+    make
+}
+
+check() {
+    cd "$pkgname-$pkgver"
+    make test
+    build/msifan-daemon --dry-run --once --config /dev/null
+}
+
+package() {
+    cd "$pkgname-$pkgver"
+    install -Dm755 -t "$pkgdir/usr/bin" build/msifan-daemon build/msifan-gui msifan-setup
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md README.ru.md
+    install -Dm644 docs/profiles.png "$pkgdir/usr/share/doc/$pkgname/docs/profiles.png"
+    install -Dm644 msifan-gui.desktop "$pkgdir/usr/share/applications/msifan-gui.desktop"
+    install -Dm644 systemd/msifan-daemon.service "$pkgdir/usr/lib/systemd/system/msifan-daemon.service"
+    sed -i 's|/usr/local/bin/|/usr/bin/|g' "$pkgdir/usr/share/applications/msifan-gui.desktop" \
+        "$pkgdir/usr/lib/systemd/system/msifan-daemon.service"
+    install -d "$pkgdir/etc/msifan" "$pkgdir/usr/lib/sysusers.d"
+    echo 'g msifan -' > "$pkgdir/usr/lib/sysusers.d/msifan.conf"
+}
