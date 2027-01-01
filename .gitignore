@@ -3,3 +3,10 @@ build/
 *.user
 .vscode/
 .idea/
+.env
+.env.*
+auth.json
+*.pem
+*.key
+.codex/
+.gemini/

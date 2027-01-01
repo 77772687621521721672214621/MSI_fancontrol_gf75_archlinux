@@ -138,6 +138,7 @@ MainWindow::MainWindow(const QString& socket_path, bool force_widget, QWidget* p
         activateWindow();
     });
 
+    connect(desktop_widget_, &DesktopWidget::hideWidgetRequested, this, [this]() { toggleDesktopWidget(false); });
     poll_timer_ = new QTimer(this);
     poll_timer_->setInterval(1500);
     connect(poll_timer_, &QTimer::timeout, this, &MainWindow::pollTelemetry);

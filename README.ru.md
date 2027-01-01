@@ -38,14 +38,14 @@
 Установка на Arch Linux:
 
 ```bash
-sudo pacman -S base-devel qt6-base
+sudo pacman -S base-devel qt6-base layer-shell-qt kwindowsystem
 ```
 
 ## Сборка и установка
 
 ```bash
-git clone https://github.com/77772687621521721672214621/msi.git
-cd msi
+git clone https://github.com/77772687621521721672214621/MSI_fancontrol_gf75_archlinux.git
+cd MSI_fancontrol_gf75_archlinux
 sudo ./install.sh
 ```
 
@@ -102,3 +102,9 @@ qdbus6 org.kde.KWin /KWin reconfigure
 ## Лицензия
 
 MIT
+
+## Лимиты на рабочем столе
+
+Установите Codex CLI и/или Antigravity CLI. После установки приложения запустите `msifan-setup` без sudo. Для Codex выберите вход через ChatGPT. Авторизацией управляет каждый CLI. Мастер создаёт только ссылки на программы в `~/.local/share/msifan/bin`. Если CLI установлен вместе с редактором, укажите полный путь к программе по запросу. Не вставляйте ключи в поле пути.
+
+Запустите `msifan-gui --widget`. Кольца показывают остаток лимитов Antigravity и Codex по подписке ChatGPT. Ограничения сообщений в обычном чате сюда не входят. Виджет обновляет данные каждые 90 секунд, пока виден. Для ручного обновления нажмите правой кнопкой и выберите **Refresh limits**. Для поддержки «Показать рабочий стол» на KDE Wayland установите LayerShellQt и KWindowSystem перед сборкой.

@@ -15,6 +15,7 @@ make -j"$(nproc)"
 echo "2. Установка бинарников в /usr/local/bin..."
 install -Dm755 build/msifan-daemon /usr/local/bin/msifan-daemon
 install -Dm755 build/msifan-gui /usr/local/bin/msifan-gui
+install -Dm755 msifan-setup /usr/local/bin/msifan-setup
 
 echo "3. Настройка модуля ядра ec_sys (write_support=1)..."
 install -d /etc/modprobe.d /etc/modules-load.d /etc/msifan

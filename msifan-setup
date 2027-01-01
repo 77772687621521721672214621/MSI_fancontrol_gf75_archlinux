@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if (( EUID == 0 )); then
+    echo "Run msifan-setup as your desktop user, without sudo." >&2
+    exit 1
+fi
+umask 077
+dir="$HOME/.local/share/msifan/bin"
+mkdir -p "$dir"
+for cli in codex agy; do
+    bin=$(type -P "$cli" || true)
+    if [[ -z "$bin" && "$cli" == agy ]]; then
+        bin="$HOME/.gemini/antigravity/bin/agy"
+    fi
+    if [[ ! -x "$bin" || ! -f "$bin" ]]; then
+        read -r -p "Full path to $cli (Enter to skip): " bin
+        [[ -n "$bin" ]] || continue
+        [[ -x "$bin" && -f "$bin" ]] || { echo "Invalid executable" >&2; exit 1; }
+    fi
+    bin=$(realpath "$bin")
+    if [[ "$bin" != "$dir/$cli" ]]; then
+        ln -sfnT "$bin" "$dir/$cli"
+    fi
+    read -r -p "Start $cli login? Skip if already signed in [y/N] " answer
+    if [[ "$answer" == [Yy] ]]; then
+        "$bin" login
+    fi
+done
+echo "Right-click the widget and select Refresh limits."

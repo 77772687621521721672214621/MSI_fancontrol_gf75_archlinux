@@ -38,14 +38,14 @@ Lightweight fan control daemon and Qt6 GUI for **MSI GF75 Thin** laptops (`MS-17
 On Arch Linux:
 
 ```bash
-sudo pacman -S base-devel qt6-base
+sudo pacman -S base-devel qt6-base layer-shell-qt kwindowsystem
 ```
 
 ## Build and Install
 
 ```bash
-git clone https://github.com/77772687621521721672214621/msi.git
-cd msi
+git clone https://github.com/77772687621521721672214621/MSI_fancontrol_gf75_archlinux.git
+cd MSI_fancontrol_gf75_archlinux
 sudo ./install.sh
 ```
 
@@ -102,3 +102,9 @@ qdbus6 org.kde.KWin /KWin reconfigure
 ## License
 
 MIT
+
+## Desktop limits
+
+Install Codex CLI and/or Antigravity CLI. After installation, run `msifan-setup` as your desktop user. Sign in with ChatGPT in Codex. Each CLI manages its own login. The setup tool only links executables under `~/.local/share/msifan/bin`. For an editor-bundled CLI, enter its full path when prompted. Never paste tokens into the path prompt.
+
+Run `msifan-gui --widget`. Rings show remaining usage and reset times for Antigravity and Codex on your ChatGPT plan. General chat message caps are outside this view. The visible widget polls every 90 seconds. Right-click for **Refresh limits**. On KDE Wayland, build with LayerShellQt and KWindowSystem for Show Desktop support.

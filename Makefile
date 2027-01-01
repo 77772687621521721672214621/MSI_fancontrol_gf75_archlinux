@@ -3,6 +3,15 @@ MOC      := /usr/lib/qt6/moc
 CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -fPIC
 QT_FLAGS := $(shell pkg-config --cflags --libs Qt6Widgets)
 
+ifneq ($(wildcard /usr/include/LayerShellQt/window.h),)
+CXXFLAGS += -DHAVE_LAYER_SHELL_QT
+QT_FLAGS += -lLayerShellQtInterface
+ifneq ($(wildcard /usr/include/KF6/KWindowSystem/KWindowSystem),)
+CXXFLAGS += -DHAVE_KWINDOWSYSTEM -I/usr/include/KF6/KWindowSystem
+QT_FLAGS += -lKF6WindowSystem
+endif
+endif
+
 BUILD_DIR := build
 
 DAEMON_BIN := $(BUILD_DIR)/msifan-daemon
@@ -33,7 +42,7 @@ $(BUILD_DIR)/moc_DesktopWidget.cpp: gui/DesktopWidget.hpp | $(BUILD_DIR)
 $(BUILD_DIR)/moc_MonitoringWidget.cpp: gui/MonitoringWidget.hpp | $(BUILD_DIR)
 	$(MOC) $< -o $@
 
-$(GUI_BIN): $(GUI_SRCS) common/ec_protocol.hpp gui/FanIcon.hpp | $(BUILD_DIR)
+$(GUI_BIN): $(GUI_SRCS) Makefile common/ec_protocol.hpp gui/FanIcon.hpp | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) $(GUI_SRCS) $(QT_FLAGS) -o $@
 
 clean:
