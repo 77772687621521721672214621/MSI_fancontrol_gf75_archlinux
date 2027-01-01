@@ -24,9 +24,6 @@
 
 #ifdef HAVE_LAYER_SHELL_QT
 #include <LayerShellQt/Window>
-#ifdef HAVE_KWINDOWSYSTEM
-#include <KWindowSystem>
-#endif
 #endif
 
 namespace {
@@ -83,13 +80,6 @@ DesktopWidget::DesktopWidget(QWidget* parent)
 #ifdef HAVE_LAYER_SHELL_QT
     if (QGuiApplication::platformName().startsWith("wayland")) {
         using_layer_shell_ = true;
-#ifdef HAVE_KWINDOWSYSTEM
-        desktop_shown_ = KWindowSystem::showingDesktop();
-        connect(KWindowSystem::self(), &KWindowSystem::showingDesktopChanged, this, [this](bool shown) {
-            desktop_shown_ = shown;
-            configureLayerShell();
-        });
-#endif
         configureLayerShell();
     }
 #endif
@@ -296,14 +286,14 @@ void DesktopWidget::configureLayerShell() {
     winId();
     if (QWindow* win = windowHandle()) {
         if (auto* lsw = LayerShellQt::Window::get(win)) {
-            lsw->setLayer(desktop_shown_ ? LayerShellQt::Window::LayerTop
-                                         : LayerShellQt::Window::LayerBottom);
+            lsw->setLayer(LayerShellQt::Window::LayerBottom);
             lsw->setAnchors(LayerShellQt::Window::Anchors(
                 LayerShellQt::Window::AnchorTop | LayerShellQt::Window::AnchorRight));
             lsw->setExclusiveZone(0);
             lsw->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
             lsw->setActivateOnShow(false);
-            lsw->setScope("desktop-widget");
+            // KWin exempts docks from Show Desktop. LayerBottom keeps the widget below apps.
+            lsw->setScope("dock");
             lsw->setMargins(QMargins(0, layer_top_, layer_right_, 0));
         }
     }

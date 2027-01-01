@@ -62,7 +62,6 @@ private:
     QString codex_status_ = "Loading quota...";
     QProcess* codex_ = nullptr;
     bool codex_received_ = false;
-    bool desktop_shown_ = false;
     QProcess* agy_proc_ = nullptr;
     QTimer* agy_timer_ = nullptr;
 
